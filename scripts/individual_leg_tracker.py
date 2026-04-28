@@ -5,8 +5,9 @@ from rclpy.node import Node
 from rclpy.time import Time as RclpyTime
 from rclpy.duration import Duration
 
-from leg_tracker.msg import Person, PersonArray, Leg, LegArray
+from leg_tracker.msg import Person, PersonArray, Leg, LegArray, TargetPose
 from visualization_msgs.msg import Marker
+from geometry_msgs.msg import PoseStamped
 from pykalman import KalmanFilter
 import numpy as np
 import random
@@ -74,9 +75,11 @@ class ObjectTracked:
             std_process_noise = 0.05
         elif scan_frequency > 14 and scan_frequency < 16:
             std_process_noise = 0.03333
+        elif scan_frequency > 20 and scan_frequency < 30:
+            std_process_noise = 0.02
         else:
             node.get_logger().warn(
-                "Scan frequency needs to be 7.5, 10 or 15 or process noise needs retuning")
+                "Scan frequency needs to be 7.5, 10, 15 or 25 or process noise needs retuning")
             std_process_noise = 0.05
 
         std_pos = std_process_noise
@@ -186,6 +189,10 @@ class KalmanMultiTracker(Node):
         self.people_tracked_pub = self.create_publisher(PersonArray, 'people_tracked', 300)
         self.people_detected_pub = self.create_publisher(PersonArray, 'people_detected', 300)
         self.marker_pub = self.create_publisher(Marker, 'visualization_marker', 300)
+        self.target_pose_pub = self.create_publisher(TargetPose, '/follow_me/target_pose', 10)
+
+        # Follow-me state: track the first closest person
+        self.follow_target_id = None
 
         # Subscribers
         self.detected_clusters_sub = self.create_subscription(
@@ -199,7 +206,7 @@ class KalmanMultiTracker(Node):
     def _transform_point(self, x, y, source_frame, target_frame, stamp):
         ps = PointStamped()
         ps.header.frame_id = source_frame
-        ps.header.stamp = stamp
+        ps.header.stamp = stamp.to_msg() if hasattr(stamp, 'to_msg') else stamp
         ps.point.x = float(x)
         ps.point.y = float(y)
         ps.point.z = 0.0
@@ -354,6 +361,7 @@ class KalmanMultiTracker(Node):
 
         self.publish_tracked_objects(now)
         self.publish_tracked_people(now)
+        self.publish_target_pose(now)
 
     def publish_tracked_objects(self, now):
         tf_time = self._get_tf_time(now)
@@ -502,6 +510,68 @@ class KalmanMultiTracker(Node):
         self.prev_person_marker_id = marker_id
 
         self.people_tracked_pub.publish(people_tracked_msg)
+
+    def publish_target_pose(self, now):
+        """Publish target pose for follow_me. Tracks the first detected closest person."""
+        tf_time = self._get_tf_time(now)
+
+        # Build dict of currently tracked people: id -> (x, y)
+        current_people = {}
+        for person in self.people_tracked:
+            leg_1 = person.leg_1
+            leg_2 = person.leg_2
+            if leg_1 is None or leg_2 is None:
+                continue
+            if self.publish_occluded or leg_1.seen_in_current_scan or leg_2.seen_in_current_scan:
+                result = self._transform_point(
+                    (leg_1.pos_x + leg_2.pos_x) / 2.,
+                    (leg_1.pos_y + leg_2.pos_y) / 2.,
+                    self.fixed_frame, self.publish_people_frame, tf_time)
+                if result is not None:
+                    current_people[person.id_num] = result
+
+        msg = TargetPose()
+
+        # If no target yet, pick the closest person
+        if self.follow_target_id is None:
+            if current_people:
+                closest_id = min(current_people,
+                                 key=lambda pid: current_people[pid][0] ** 2 + current_people[pid][1] ** 2)
+                self.follow_target_id = closest_id
+
+        # Publish
+        if self.follow_target_id is not None and self.follow_target_id in current_people:
+            tx, ty = current_people[self.follow_target_id]
+            msg.lost = False
+            msg.id = self.follow_target_id
+            pose_s = PoseStamped()
+            pose_s.header.stamp = now
+            pose_s.header.frame_id = self.publish_people_frame
+            pose_s.pose.position.x = tx
+            pose_s.pose.position.y = ty
+            pose_s.pose.position.z = 0.0
+            pose_s.pose.orientation.w = 1.0
+            msg.pose = pose_s
+        elif self.follow_target_id is not None:
+            # Target person lost
+            msg.lost = True
+            msg.id = self.follow_target_id
+            pose_s = PoseStamped()
+            pose_s.header.stamp = now
+            pose_s.header.frame_id = self.publish_people_frame
+            pose_s.pose.orientation.w = 1.0
+            msg.pose = pose_s
+        else:
+            # No target at all
+            msg.lost = True
+            msg.id = 0
+            pose_s = PoseStamped()
+            pose_s.header.stamp = now
+            pose_s.header.frame_id = self.publish_people_frame
+            pose_s.pose.orientation.w = 1.0
+            msg.pose = pose_s
+
+        self.target_pose_pub.publish(msg)
 
 
 def main(args=None):

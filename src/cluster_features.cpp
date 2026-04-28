@@ -84,8 +84,9 @@ std::vector<float> ClusterFeatures::calcClusterFeatures(const laser_processor::S
   --last;
 
   // Compute Jump distance and Occluded right and Occluded left
-  int prev_ind = (*first)->index - 1;
-  int next_ind = (*last)->index + 1;
+  // Use orig_index for correct neighbor lookup in the original scan
+  int prev_ind = (*first)->orig_index - 1;
+  int next_ind = (*last)->orig_index + 1;
 
   float prev_jump = 0;
   float next_jump = 0;

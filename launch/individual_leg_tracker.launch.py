@@ -11,7 +11,12 @@ def generate_launch_description():
         'forest_file': os.path.join(pkg_share, 'config', 'trained_leg_detector_res=0.33.yaml'),
         'scan_topic': '/scan',
         'fixed_frame': 'laser',
-        'scan_frequency': 10.0,
+        'scan_frequency': 25.0,
+        'desired_angle_increment': 0.00576, # 0.33 degree (from trained model)
+        'detection_threshold': 0.5,
+        'max_detect_distance': 5.0,
+        'max_leg_pairing_dist': 0.6,
+        'dist_travelled_together_to_initiate_leg_pair': 0.2,
     }
 
     return LaunchDescription([
@@ -22,11 +27,11 @@ def generate_launch_description():
             output='screen',
             parameters=[params],
         ),
-        # Node(
-        #     package='leg_tracker',
-        #     executable='individual_leg_tracker',
-        #     name='individual_leg_tracker',
-        #     output='screen',
-        #     parameters=[params],
-        # ),
+        Node(
+            package='leg_tracker',
+            executable='individual_leg_tracker.py',
+            name='individual_leg_tracker',
+            output='screen',
+            parameters=[params],
+        ),
     ])

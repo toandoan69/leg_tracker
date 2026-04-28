@@ -26,7 +26,7 @@ def generate_launch_description():
         ),
         Node(
             package='leg_tracker',
-            executable='joint_leg_tracker',
+            executable='joint_leg_tracker.py',
             name='joint_leg_tracker',
             output='screen',
             parameters=[params],

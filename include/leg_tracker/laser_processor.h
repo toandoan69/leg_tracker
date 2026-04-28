@@ -60,6 +60,7 @@ class Sample
 {
 public:
   int   index;
+  int   orig_index;  // Original index in raw scan (before downsampling)
   float range;
   float intensity;
   float x;
@@ -132,7 +133,7 @@ public:
   * @brief Constructor
   * @param scan Scan to be processed
   */
-  ScanProcessor(const sensor_msgs::msg::LaserScan& scan);
+  ScanProcessor(const sensor_msgs::msg::LaserScan& scan, double desired_angle_increment = 0.0);
 
   /**
   * @brief Destructor

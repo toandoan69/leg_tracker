@@ -33,7 +33,8 @@
 *********************************************************************/
 
 #include <leg_tracker/laser_processor.h>
-
+#include <cmath>
+#include <rclcpp/rclcpp.hpp>
 
 namespace laser_processor
 {
@@ -43,6 +44,7 @@ Sample* Sample::Extract(int ind, const sensor_msgs::msg::LaserScan& scan)
   Sample* s = new Sample();
 
   s->index = ind;
+  s->orig_index = ind;
   s->range = scan.ranges[ind];
   s->x = cos( scan.angle_min + ind*scan.angle_increment ) * s->range;
   s->y = sin( scan.angle_min + ind*scan.angle_increment ) * s->range;
@@ -79,18 +81,33 @@ tf2::Vector3 SampleSet::getPosition()
 }
 
 
-ScanProcessor::ScanProcessor(const sensor_msgs::msg::LaserScan& scan) 
+ScanProcessor::ScanProcessor(const sensor_msgs::msg::LaserScan& scan, double desired_angle_increment)
 {
   scan_ = scan;
 
+  // Downsample, a workaround for scans not match 0.33 res
+  // that used to train the default model
+  int step = 1;
+  if (desired_angle_increment > 0.0 && scan.angle_increment > 0.0 &&
+      desired_angle_increment > scan.angle_increment * 1.5)
+  {
+    step = static_cast<int>(std::round(desired_angle_increment / scan.angle_increment));
+    if (step < 1) step = 1;
+
+    scan_.angle_increment = scan.angle_increment * step;
+  }
+
   SampleSet* cluster = new SampleSet;
 
-  for (int i = 0; i < scan.ranges.size(); i++)
+  for (int i = 0; i < (int)scan.ranges.size(); i += step)
   {
     Sample* s = Sample::Extract(i, scan);
 
     if (s != NULL)
+    {
+      s->index = i / step;
       cluster->insert(s);
+    }
   }
 
   clusters_.push_back(cluster);
