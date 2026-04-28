@@ -22,11 +22,11 @@ def generate_launch_description():
             output='screen',
             parameters=[params],
         ),
-        Node(
-            package='leg_tracker',
-            executable='individual_leg_tracker',
-            name='individual_leg_tracker',
-            output='screen',
-            parameters=[params],
-        ),
+        # Node(
+        #     package='leg_tracker',
+        #     executable='individual_leg_tracker',
+        #     name='individual_leg_tracker',
+        #     output='screen',
+        #     parameters=[params],
+        # ),
     ])
