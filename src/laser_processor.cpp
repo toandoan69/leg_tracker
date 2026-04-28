@@ -38,7 +38,7 @@
 namespace laser_processor
 {
 
-Sample* Sample::Extract(int ind, const sensor_msgs::LaserScan& scan)
+Sample* Sample::Extract(int ind, const sensor_msgs::msg::LaserScan& scan)
 {
   Sample* s = new Sample();
 
@@ -65,7 +65,7 @@ void SampleSet::clear()
 }
 
 
-tf::Point SampleSet::getPosition()
+tf2::Vector3 SampleSet::getPosition()
 {
   float x_mean = 0.0;
   float y_mean = 0.0;
@@ -75,11 +75,11 @@ tf::Point SampleSet::getPosition()
     y_mean += ((*i)->y)/size();
   }
 
-  return tf::Point (x_mean, y_mean, 0.0);
+  return tf2::Vector3(x_mean, y_mean, 0.0);
 }
 
 
-ScanProcessor::ScanProcessor(const sensor_msgs::LaserScan& scan) 
+ScanProcessor::ScanProcessor(const sensor_msgs::msg::LaserScan& scan) 
 {
   scan_ = scan;
 
@@ -180,4 +180,4 @@ void ScanProcessor::splitConnected(float thresh)
   // Insert our temporary clusters list back into the de facto list
   clusters_.insert(clusters_.begin(), tmp_clusters.begin(), tmp_clusters.end());
 }
-}; // namespace laser_processor 
+} // namespace laser_processor

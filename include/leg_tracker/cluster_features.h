@@ -36,7 +36,7 @@
 #define CLUSTERFEATURES_HH
 
 #include "laser_processor.h"
-#include <sensor_msgs/LaserScan.h>
+#include <sensor_msgs/msg/laser_scan.hpp>
 
 /**
 * @brief Calculate the geometric features of a cluster of scan points
@@ -49,7 +49,7 @@ public:
   * @params cluster Cluster of interest
   * @params scan Scan containing the cluster
   */
-  std::vector<float> calcClusterFeatures(const laser_processor::SampleSet* cluster, const sensor_msgs::LaserScan& scan);  
+  std::vector<float> calcClusterFeatures(const laser_processor::SampleSet* cluster, const sensor_msgs::msg::LaserScan& scan);  
 };
 
 

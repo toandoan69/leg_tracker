@@ -31,13 +31,15 @@
 *  ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 *  POSSIBILITY OF SUCH DAMAGE.
 *********************************************************************/
-// ROS 
-#include <ros/ros.h>
+// ROS2
+#include <rclcpp/rclcpp.hpp>
+#include <tf2_ros/buffer.h>
+#include <tf2_ros/transform_listener.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
-#include <tf/transform_listener.h>
-
-#include <visualization_msgs/Marker.h>
-#include <sensor_msgs/LaserScan.h>
+#include <visualization_msgs/msg/marker.hpp>
+#include <sensor_msgs/msg/laser_scan.hpp>
+#include <geometry_msgs/msg/point_stamped.hpp>
 
 // OpenCV
 #include <opencv2/core/core.hpp>
@@ -49,220 +51,229 @@
 #include <leg_tracker/cluster_features.h>
 
 // Custom messages
-#include <leg_tracker/Leg.h>
-#include <leg_tracker/LegArray.h>
+#include <leg_tracker/msg/leg.hpp>
+#include <leg_tracker/msg/leg_array.hpp>
 
+#include <set>
+#include <string>
+#include <memory>
+
+using std::placeholders::_1;
 
 
 /**
 * @brief Detects clusters in laser scan with leg-like shapes
 */
-class DetectLegClusters
+class DetectLegClusters : public rclcpp::Node
 {
 public:
   /**
   * @brief Constructor
   */
-  DetectLegClusters():
-  scan_num_(0),
-  num_prev_markers_published_(0)
-  {  
-    // Get ROS parameters  
-    std::string forest_file;
-    std::string scan_topic;
-    if (!nh_.getParam("forest_file", forest_file))
-      ROS_ERROR("ERROR! Could not get random forest filename");
-    nh_.param("scan_topic", scan_topic, std::string("scan"));
-    nh_.param("fixed_frame", fixed_frame_, std::string("odom"));
-    nh_.param("detection_threshold", detection_threshold_, -1.0);
-    nh_.param("cluster_dist_euclid", cluster_dist_euclid_, 0.13);
-    nh_.param("min_points_per_cluster", min_points_per_cluster_, 3);                
-    nh_.param("max_detect_distance", max_detect_distance_, 10.0);   
-    nh_.param("marker_display_lifetime", marker_display_lifetime_, 0.2);   
-    nh_.param("use_scan_header_stamp_for_tfs", use_scan_header_stamp_for_tfs_, false);
-    nh_.param("max_detected_clusters", max_detected_clusters_, -1);
+  DetectLegClusters()
+  : Node("detect_leg_clusters"),
+    scan_num_(0),
+    num_prev_markers_published_(0)
+  {
+    // Declare parameters with defaults
+    this->declare_parameter<std::string>("forest_file", "");
+    this->declare_parameter<std::string>("scan_topic", "scan");
+    this->declare_parameter<std::string>("fixed_frame", "odom");
+    this->declare_parameter<double>("detection_threshold", -1.0);
+    this->declare_parameter<double>("cluster_dist_euclid", 0.13);
+    this->declare_parameter<int>("min_points_per_cluster", 3);
+    this->declare_parameter<double>("max_detect_distance", 10.0);
+    this->declare_parameter<double>("marker_display_lifetime", 0.2);
+    this->declare_parameter<bool>("use_scan_header_stamp_for_tfs", false);
+    this->declare_parameter<int>("max_detected_clusters", -1);
 
-    // Print back
-    ROS_INFO("forest_file: %s", forest_file.c_str());
-    ROS_INFO("scan_topic: %s", scan_topic.c_str());
-    ROS_INFO("fixed_frame: %s", fixed_frame_.c_str());
-    ROS_INFO("detection_threshold: %.2f", detection_threshold_);
-    ROS_INFO("cluster_dist_euclid: %.2f", cluster_dist_euclid_);
-    ROS_INFO("min_points_per_cluster: %d", min_points_per_cluster_);
-    ROS_INFO("max_detect_distance: %.2f", max_detect_distance_);    
-    ROS_INFO("marker_display_lifetime: %.2f", marker_display_lifetime_);
-    ROS_INFO("use_scan_header_stamp_for_tfs: %d", use_scan_header_stamp_for_tfs_);    
-    ROS_INFO("max_detected_clusters: %d", max_detected_clusters_);    
+    // Get parameters
+    std::string forest_file = this->get_parameter("forest_file").as_string();
+    std::string scan_topic  = this->get_parameter("scan_topic").as_string();
+    fixed_frame_             = this->get_parameter("fixed_frame").as_string();
+    detection_threshold_     = this->get_parameter("detection_threshold").as_double();
+    cluster_dist_euclid_     = this->get_parameter("cluster_dist_euclid").as_double();
+    min_points_per_cluster_  = this->get_parameter("min_points_per_cluster").as_int();
+    max_detect_distance_     = this->get_parameter("max_detect_distance").as_double();
+    marker_display_lifetime_ = this->get_parameter("marker_display_lifetime").as_double();
+    use_scan_header_stamp_for_tfs_ = this->get_parameter("use_scan_header_stamp_for_tfs").as_bool();
+    max_detected_clusters_   = this->get_parameter("max_detected_clusters").as_int();
 
-    // Load random forst
-    forest = cv::ml::StatModel::load<cv::ml::RTrees>(forest_file);
-    feat_count_ = forest->getVarCount();
+    RCLCPP_INFO(this->get_logger(), "forest_file: %s", forest_file.c_str());
+    RCLCPP_INFO(this->get_logger(), "scan_topic: %s", scan_topic.c_str());
+    RCLCPP_INFO(this->get_logger(), "fixed_frame: %s", fixed_frame_.c_str());
+    RCLCPP_INFO(this->get_logger(), "detection_threshold: %.2f", detection_threshold_);
+    RCLCPP_INFO(this->get_logger(), "cluster_dist_euclid: %.2f", cluster_dist_euclid_);
+    RCLCPP_INFO(this->get_logger(), "min_points_per_cluster: %d", min_points_per_cluster_);
+    RCLCPP_INFO(this->get_logger(), "max_detect_distance: %.2f", max_detect_distance_);
+    RCLCPP_INFO(this->get_logger(), "marker_display_lifetime: %.2f", marker_display_lifetime_);
+    RCLCPP_INFO(this->get_logger(), "use_scan_header_stamp_for_tfs: %d", use_scan_header_stamp_for_tfs_);
+    RCLCPP_INFO(this->get_logger(), "max_detected_clusters: %d", max_detected_clusters_);
 
-    latest_scan_header_stamp_with_tf_available_ = ros::Time::now();
+    if (forest_file.empty()) {
+      RCLCPP_ERROR(this->get_logger(), "ERROR! Could not get random forest filename");
+    }
+
+    // Load random forest
+    forest_ = cv::ml::StatModel::load<cv::ml::RTrees>(forest_file);
+    feat_count_ = forest_->getVarCount();
+
+    // Setup tf2
+    tf_buffer_   = std::make_unique<tf2_ros::Buffer>(this->get_clock());
+    tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
     // ROS subscribers + publishers
-    scan_sub_ =  nh_.subscribe(scan_topic, 10, &DetectLegClusters::laserCallback, this);
-    markers_pub_ = nh_.advertise<visualization_msgs::Marker>("visualization_marker", 20);
-    detected_leg_clusters_pub_ = nh_.advertise<leg_tracker::LegArray>("detected_leg_clusters", 20);
+    scan_sub_ = this->create_subscription<sensor_msgs::msg::LaserScan>(
+      scan_topic, 10, std::bind(&DetectLegClusters::laserCallback, this, _1));
+    markers_pub_ = this->create_publisher<visualization_msgs::msg::Marker>(
+      "visualization_marker", 20);
+    detected_leg_clusters_pub_ = this->create_publisher<leg_tracker::msg::LegArray>(
+      "detected_leg_clusters", 20);
   }
 
 private:
-  tf::TransformListener tfl_;
+  std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
+  std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
 
-  cv::Ptr< cv::ml::RTrees > forest = cv::ml::RTrees::create();
+  cv::Ptr<cv::ml::RTrees> forest_ = cv::ml::RTrees::create();
 
   int feat_count_;
-
   ClusterFeatures cf_;
 
   int scan_num_;
   bool use_scan_header_stamp_for_tfs_;
-  ros::Time latest_scan_header_stamp_with_tf_available_;
 
-  ros::NodeHandle nh_;
-  ros::Publisher markers_pub_;
-  ros::Publisher detected_leg_clusters_pub_;
-  ros::Subscriber scan_sub_;
+  rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr markers_pub_;
+  rclcpp::Publisher<leg_tracker::msg::LegArray>::SharedPtr detected_leg_clusters_pub_;
+  rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr scan_sub_;
 
   std::string fixed_frame_;
-  
   double detection_threshold_;
   double cluster_dist_euclid_;
-  int min_points_per_cluster_;  
+  int min_points_per_cluster_;
   double max_detect_distance_;
   double marker_display_lifetime_;
   int max_detected_clusters_;
-
   int num_prev_markers_published_;
 
 
   /**
-  * @brief Clusters the scan according to euclidian distance, 
-  *        predicts the confidence that each cluster is a human leg and publishes the results
-  * 
-  * Called every time a laser scan is published.
+  * @brief Comparison class to order Legs according to their relative distance to the laser scanner
   */
-  void laserCallback(const sensor_msgs::LaserScan::ConstPtr& scan)
-  {         
-    laser_processor::ScanProcessor processor(*scan); 
-    processor.splitConnected(cluster_dist_euclid_);        
-    processor.removeLessThan(min_points_per_cluster_);    
-
-    // OpenCV matrix needed to use the OpenCV random forest classifier
-    cv::Mat tmp_mat(1, feat_count_, CV_32FC1); 
-    
-    leg_tracker::LegArray detected_leg_clusters;
-    detected_leg_clusters.header.frame_id = scan->header.frame_id;
-    detected_leg_clusters.header.stamp = scan->header.stamp;
-
-    // Find out the time that should be used for tfs
-    bool transform_available;
-    ros::Time tf_time;
-    // Use time from scan header
-    if (use_scan_header_stamp_for_tfs_)
+  class CompareLegs
+  {
+  public:
+    bool operator()(const leg_tracker::msg::Leg & a, const leg_tracker::msg::Leg & b) const
     {
-      tf_time = scan->header.stamp;
+      float rel_dist_a = pow(a.position.x * a.position.x + a.position.y * a.position.y, 1. / 2.);
+      float rel_dist_b = pow(b.position.x * b.position.x + b.position.y * b.position.y, 1. / 2.);
+      return rel_dist_a < rel_dist_b;
+    }
+  };
 
-      try
-      {
-        tfl_.waitForTransform(fixed_frame_, scan->header.frame_id, tf_time, ros::Duration(1.0));
-        transform_available = tfl_.canTransform(fixed_frame_, scan->header.frame_id, tf_time);
-      }
-      catch(tf::TransformException ex)
-      {
-        ROS_INFO("Detect_leg_clusters: No tf available");
+
+  /**
+  * @brief Clusters the scan, predicts confidence that each cluster is a human leg, publishes results
+  */
+  void laserCallback(const sensor_msgs::msg::LaserScan::SharedPtr scan)
+  {
+    laser_processor::ScanProcessor processor(*scan);
+    processor.splitConnected(cluster_dist_euclid_);
+    processor.removeLessThan(min_points_per_cluster_);
+
+    cv::Mat tmp_mat(1, feat_count_, CV_32FC1);
+
+    leg_tracker::msg::LegArray detected_leg_clusters;
+    detected_leg_clusters.header.frame_id = scan->header.frame_id;
+    detected_leg_clusters.header.stamp    = scan->header.stamp;
+
+    bool transform_available;
+
+    if (use_scan_header_stamp_for_tfs_) {
+      try {
+        tf_buffer_->lookupTransform(
+          fixed_frame_, scan->header.frame_id,
+          tf2_ros::fromMsg(scan->header.stamp),
+          tf2::durationFromSec(1.0));
+        transform_available = true;
+      } catch (tf2::TransformException & ex) {
+        RCLCPP_INFO(this->get_logger(), "Detect_leg_clusters: No tf available: %s", ex.what());
         transform_available = false;
       }
+    } else {
+      transform_available = tf_buffer_->canTransform(
+        fixed_frame_, scan->header.frame_id, tf2::TimePointZero);
     }
-    else
-    {
-      // Otherwise just use the latest tf available
-      tf_time = ros::Time(0);
-      transform_available = tfl_.canTransform(fixed_frame_, scan->header.frame_id, tf_time);
-    }
-    
-    // Store all processes legs in a set ordered according to their relative distance to the laser scanner
-    std::set <leg_tracker::Leg, CompareLegs> leg_set;
-    if (!transform_available)
-    {
-      ROS_INFO("Not publishing detected leg clusters because no tf was available");
-    }
-    else // transform_available
-    {
-      // Iterate through all clusters
-      for (std::list<laser_processor::SampleSet*>::iterator cluster = processor.getClusters().begin();
-       cluster != processor.getClusters().end();
-       cluster++)
-      {   
-        // Get position of cluster in laser frame
-        tf::Stamped<tf::Point> position((*cluster)->getPosition(), tf_time, scan->header.frame_id);
-        float rel_dist = pow(position[0]*position[0] + position[1]*position[1], 1./2.);
-        
-        // Only consider clusters within max_distance. 
-        if (rel_dist < max_detect_distance_)
-        {
-          // Classify cluster using random forest classifier
+
+    std::set<leg_tracker::msg::Leg, CompareLegs> leg_set;
+
+    if (!transform_available) {
+      RCLCPP_INFO(this->get_logger(), "Not publishing detected leg clusters because no tf was available");
+    } else {
+      for (auto cluster = processor.getClusters().begin();
+        cluster != processor.getClusters().end(); ++cluster)
+      {
+        tf2::Vector3 cluster_pos = (*cluster)->getPosition();
+        float rel_dist = pow(
+          cluster_pos.x() * cluster_pos.x() + cluster_pos.y() * cluster_pos.y(), 1. / 2.);
+
+        if (rel_dist < max_detect_distance_) {
           std::vector<float> f = cf_.calcClusterFeatures(*cluster, *scan);
-          for (int k = 0; k < feat_count_; k++)
-            tmp_mat.at<float>(k) = (float)(f[k]);
-          
+          for (int k = 0; k < feat_count_; k++) {
+            tmp_mat.at<float>(k) = static_cast<float>(f[k]);
+          }
+
           cv::Mat result;
-          forest->getVotes(tmp_mat, result, 0);
+          forest_->getVotes(tmp_mat, result, 0);
           int positive_votes = result.at<int>(1, 1);
           int negative_votes = result.at<int>(1, 0);
-          float probability_of_leg = positive_votes / static_cast<double>(positive_votes + negative_votes);
+          float probability_of_leg =
+            positive_votes / static_cast<double>(positive_votes + negative_votes);
 
-          // Consider only clusters that have a confidence greater than detection_threshold_                 
-          if (probability_of_leg > detection_threshold_)
-          { 
-            // Transform cluster position to fixed frame
-            // This should always be succesful because we've checked earlier if a tf was available
-            bool transform_successful_2;
-            try
-            {
-              tfl_.transformPoint(fixed_frame_, position, position);
-              transform_successful_2 = true;
+          if (probability_of_leg > detection_threshold_) {
+            geometry_msgs::msg::PointStamped ps_in, ps_out;
+            ps_in.header.frame_id = scan->header.frame_id;
+            if (use_scan_header_stamp_for_tfs_) {
+              ps_in.header.stamp = scan->header.stamp;
+            } else {
+              ps_in.header.stamp = rclcpp::Time(0, 0, this->get_clock()->get_clock_type());
             }
-            catch (tf::TransformException ex)
-            {
-              ROS_ERROR("%s",ex.what());
-              transform_successful_2 = false;
+            ps_in.point.x = cluster_pos.x();
+            ps_in.point.y = cluster_pos.y();
+            ps_in.point.z = 0.0;
+
+            try {
+              tf_buffer_->transform(ps_in, ps_out, fixed_frame_);
+            } catch (tf2::TransformException & ex) {
+              RCLCPP_ERROR(this->get_logger(), "%s", ex.what());
+              continue;
             }
 
-            if (transform_successful_2)
-            {  
-              // Add detected cluster to set of detected leg clusters, along with its relative position to the laser scanner
-              leg_tracker::Leg new_leg;
-              new_leg.position.x = position[0];
-              new_leg.position.y = position[1];
-              new_leg.confidence = probability_of_leg;
-              leg_set.insert(new_leg);
-            }
+            leg_tracker::msg::Leg new_leg;
+            new_leg.position.x = ps_out.point.x;
+            new_leg.position.y = ps_out.point.y;
+            new_leg.confidence = probability_of_leg;
+            leg_set.insert(new_leg);
           }
         }
-      }     
-    }    
- 
+      }
+    }
 
-    // Publish detected legs to /detected_leg_clusters and to rviz
-    // They are ordered from closest to the laser scanner to furthest  
+    // Publish legs ordered closest-to-furthest
     int clusters_published_counter = 0;
-    int id_num = 1;      
-    for (std::set<leg_tracker::Leg>::iterator it = leg_set.begin(); it != leg_set.end(); ++it)
-    {
-      // Publish to /detected_leg_clusters topic
-      leg_tracker::Leg leg = *it;
+    int id_num = 1;
+    for (auto it = leg_set.begin(); it != leg_set.end(); ++it) {
+      leg_tracker::msg::Leg leg = *it;
       detected_leg_clusters.legs.push_back(leg);
       clusters_published_counter++;
 
-      // Publish marker to rviz
-      visualization_msgs::Marker m;
-      m.header.stamp = scan->header.stamp;
+      visualization_msgs::msg::Marker m;
+      m.header.stamp    = scan->header.stamp;
       m.header.frame_id = fixed_frame_;
-      m.ns = "LEGS";
-      m.id = id_num++;
-      m.type = m.SPHERE;
-      m.pose.position.x = leg.position.x ;
+      m.ns   = "LEGS";
+      m.id   = id_num++;
+      m.type = visualization_msgs::msg::Marker::SPHERE;
+      m.pose.position.x = leg.position.x;
       m.pose.position.y = leg.position.y;
       m.pose.position.z = 0.2;
       m.scale.x = 0.13;
@@ -272,52 +283,36 @@ private:
       m.color.r = 0;
       m.color.g = leg.confidence;
       m.color.b = leg.confidence;
-      markers_pub_.publish(m);
+      m.lifetime = rclcpp::Duration::from_seconds(marker_display_lifetime_);
+      markers_pub_->publish(m);
 
-      // Comparison using '==' and not '>=' is important, as it allows <max_detected_clusters_>=-1 
-      // to publish infinite markers
-      if (clusters_published_counter == max_detected_clusters_) 
+      if (clusters_published_counter == max_detected_clusters_) {
         break;
+      }
     }
 
     // Clear remaining markers in Rviz
-    for (int id_num_diff = num_prev_markers_published_-id_num; id_num_diff > 0; id_num_diff--)
-    {
-      visualization_msgs::Marker m;
-      m.header.stamp = scan->header.stamp;
+    for (int id_num_diff = num_prev_markers_published_ - id_num; id_num_diff > 0; id_num_diff--) {
+      visualization_msgs::msg::Marker m;
+      m.header.stamp    = scan->header.stamp;
       m.header.frame_id = fixed_frame_;
-      m.ns = "LEGS";
-      m.id = id_num_diff + id_num;
-      m.action = m.DELETE;
-      markers_pub_.publish(m);
+      m.ns     = "LEGS";
+      m.id     = id_num_diff + id_num;
+      m.action = visualization_msgs::msg::Marker::DELETE;
+      markers_pub_->publish(m);
     }
-    num_prev_markers_published_ = id_num; // For the next callback
+    num_prev_markers_published_ = id_num;
 
-    detected_leg_clusters_pub_.publish(detected_leg_clusters);
+    detected_leg_clusters_pub_->publish(detected_leg_clusters);
   }
-
-
-  /**
-  * @brief Comparison class to order Legs according to their relative distance to the laser scanner
-  */
-  class CompareLegs
-  {
-  public:
-      bool operator ()(const leg_tracker::Leg &a, const leg_tracker::Leg &b)
-      {
-          float rel_dist_a = pow(a.position.x*a.position.x + a.position.y*a.position.y, 1./2.);
-          float rel_dist_b = pow(b.position.x*b.position.x + b.position.y*b.position.y, 1./2.);          
-          return rel_dist_a < rel_dist_b;
-      }
-  };
-
 };
 
-int main(int argc, char **argv)
+
+int main(int argc, char ** argv)
 {
-  ros::init(argc, argv, "detect_leg_clusters");
-  DetectLegClusters dlc;
-  ros::spin();
+  rclcpp::init(argc, argv);
+  rclcpp::spin(std::make_shared<DetectLegClusters>());
+  rclcpp::shutdown();
   return 0;
 }
 

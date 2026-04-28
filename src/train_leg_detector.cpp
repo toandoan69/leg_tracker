@@ -32,21 +32,24 @@
 *  POSSIBILITY OF SUCH DAMAGE.
 *********************************************************************/
 
-#include <ros/ros.h>
-#include <rosbag/bag.h>
-#include <rosbag/view.h>
+#include <rclcpp/rclcpp.hpp>
+#include <rosbag2_cpp/reader.hpp>
+#include <rclcpp/serialization.hpp>
 
-#include <boost/foreach.hpp>
+#include <tf2/LinearMath/Vector3.h>  // NOLINT
 
 #include <opencv2/core/core.hpp>
-//#include <opencv2/cv.hpp>
 #include <opencv2/ml/ml.hpp>
 
-#include <sensor_msgs/LaserScan.h>
-#include <geometry_msgs/PoseArray.h>
+#include <sensor_msgs/msg/laser_scan.hpp>
+#include <geometry_msgs/msg/pose_array.hpp>
 
 #include <leg_tracker/laser_processor.h>
 #include <leg_tracker/cluster_features.h>
+
+#include <string>
+#include <vector>
+#include <cstdio>
 
 
 
@@ -64,21 +67,27 @@ public:
   /**
   * @brief Constructor 
   */
-  TrainLegDetector(ros::NodeHandle nh): 
+  TrainLegDetector(rclcpp::Node::SharedPtr node):
     feat_count_(0)
   {
-    // Get ROS params (all have default values so it's not critical we get them all)
-    nh.param("cluster_dist_euclid", cluster_dist_euclid_, 0.13);
-    nh.param("min_points_per_cluster", min_points_per_cluster_, 3);
-    nh.param("undersample_negative_factor", undersample_negative_factor_, 50);
-    nh.param("positive_leg_cluster_positions_topic", positive_leg_cluster_positions_topic_, std::string("/leg_cluster_positions"));
+    node->declare_parameter<double>("cluster_dist_euclid", 0.13);
+    node->declare_parameter<int>("min_points_per_cluster", 3);
+    node->declare_parameter<int>("undersample_negative_factor", 50);
+    node->declare_parameter<std::string>(
+      "positive_leg_cluster_positions_topic", "/leg_cluster_positions");
 
-    // Print back params:
+    cluster_dist_euclid_    = node->get_parameter("cluster_dist_euclid").as_double();
+    min_points_per_cluster_ = node->get_parameter("min_points_per_cluster").as_int();
+    undersample_negative_factor_ = node->get_parameter("undersample_negative_factor").as_int();
+    positive_leg_cluster_positions_topic_ =
+      node->get_parameter("positive_leg_cluster_positions_topic").as_string();
+
     printf("\nROS parameters: \n");
     printf("cluster_dist_euclid:%.2fm \n", cluster_dist_euclid_);
     printf("min_points_per_cluster:%i \n", min_points_per_cluster_);
     printf("undersample_negative_factor:%i \n", undersample_negative_factor_);
-    printf("positive_leg_cluster_positions_topic:%s \n", positive_leg_cluster_positions_topic_.c_str());
+    printf("positive_leg_cluster_positions_topic:%s \n",
+      positive_leg_cluster_positions_topic_.c_str());
     printf("\n");
   }
 
@@ -127,14 +136,14 @@ public:
     // Check we have a valid save file
     if (save_file_.empty())
     {
-      ROS_ERROR("Save file not specified properly in command line arguments \nExiting");
+      printf("ERROR: Save file not specified properly in command line arguments \nExiting\n");
       exit(1);
     }
 
     // Error check the loaded data
     if (train_pos_data_.empty() or train_neg_data_.empty()) 
     {
-      ROS_ERROR("Data not loaded from rosbags properly \nExiting");
+      printf("ERROR: Data not loaded from rosbags properly \nExiting\n");
       exit(1);
     }
 
@@ -305,65 +314,67 @@ private:
   * calcualte features on those clusters, save features from each cluster to <data>.
   */
   void loadPosData(
-    const char* rosbag_file, 
-    const char* scan_topic, 
+    const char* rosbag_file,
+    const char* scan_topic,
     std::vector< std::vector<float> > &data
     )
   {
-    rosbag::Bag bag;
-    bag.open(rosbag_file, rosbag::bagmode::Read);
-    std::vector<std::string> topics;
-    topics.push_back(std::string(scan_topic)); 
-    topics.push_back(std::string(positive_leg_cluster_positions_topic_)); 
-    rosbag::View view(bag, rosbag::TopicQuery(topics)); 
+    rosbag2_cpp::Reader reader;
+    rosbag2_storage::StorageOptions storage_options;
+    storage_options.uri = std::string(rosbag_file);
+    reader.open(storage_options);
 
-    geometry_msgs::PoseArray positive_clusters;
+    rclcpp::Serialization<sensor_msgs::msg::LaserScan> scan_serializer;
+    rclcpp::Serialization<geometry_msgs::msg::PoseArray> pose_serializer;
 
+    geometry_msgs::msg::PoseArray positive_clusters;
     int message_num = 0;
     int initial_pos_data_size = (int)data.size();
-    BOOST_FOREACH(rosbag::MessageInstance const m, view)
-    {
-      geometry_msgs::PoseArray::ConstPtr pose_array_msg = m.instantiate<geometry_msgs::PoseArray>();
-      if (pose_array_msg != NULL)
-      {
-        positive_clusters = *pose_array_msg;
+
+    while (reader.has_next()) {
+      auto bag_message = reader.read_next();
+      rclcpp::SerializedMessage sm(*bag_message->serialized_data);
+
+      if (bag_message->topic_name == positive_leg_cluster_positions_topic_) {
+        pose_serializer.deserialize_message(&sm, &positive_clusters);
+        continue;
       }
 
-      sensor_msgs::LaserScan::ConstPtr scan = m.instantiate<sensor_msgs::LaserScan>();
-      if (scan != NULL and positive_clusters.poses.size())
-      {  
-        laser_processor::ScanProcessor processor(*scan);
-        processor.splitConnected(cluster_dist_euclid_);
-        processor.removeLessThan(min_points_per_cluster_);
- 
-        for (std::list<laser_processor::SampleSet*>::iterator i = processor.getClusters().begin();
-             i != processor.getClusters().end();
-             i++)
-        {
-          tf::Point cluster_position = (*i)->getPosition();
+      if (bag_message->topic_name != std::string(scan_topic)) {
+        continue;
+      }
 
-          for (int j = 0; 
-                   j < positive_clusters.poses.size();
-                   j++)
-          {
-            // Only use clusters which are close to a "marker"
-            double dist_x = positive_clusters.poses[j].position.x - cluster_position[0],
-                   dist_y = positive_clusters.poses[j].position.y - cluster_position[1],             
-                   dist_abs = sqrt(dist_x*dist_x + dist_y*dist_y);
-            if (dist_abs < 0.0001)
-            {
-              data.push_back(cf_.calcClusterFeatures(*i, *scan));
-              break;                                           
-            }
+      if (positive_clusters.poses.empty()) {
+        continue;
+      }
+
+      sensor_msgs::msg::LaserScan scan;
+      scan_serializer.deserialize_message(&sm, &scan);
+
+      laser_processor::ScanProcessor processor(scan);
+      processor.splitConnected(cluster_dist_euclid_);
+      processor.removeLessThan(min_points_per_cluster_);
+
+      for (auto i = processor.getClusters().begin();
+           i != processor.getClusters().end(); ++i)
+      {
+        tf2::Vector3 cluster_position = (*i)->getPosition();
+        for (size_t j = 0; j < positive_clusters.poses.size(); j++) {
+          double dist_x = positive_clusters.poses[j].position.x - cluster_position.x();
+          double dist_y = positive_clusters.poses[j].position.y - cluster_position.y();
+          double dist_abs = sqrt(dist_x * dist_x + dist_y * dist_y);
+          if (dist_abs < 0.0001) {
+            data.push_back(cf_.calcClusterFeatures(*i, scan));
+            break;
           }
         }
-        message_num++;
-      } 
+      }
+      message_num++;
     }
-    bag.close();
 
-    printf("\t Got %i scan messages, %i samples, from %s  \n",message_num, (int)data.size() - initial_pos_data_size, rosbag_file);
-  } 
+    printf("\t Got %i scan messages, %i samples, from %s  \n",
+      message_num, (int)data.size() - initial_pos_data_size, rosbag_file);
+  }
 
 
   /**
@@ -376,69 +387,73 @@ private:
   * calcualte features on those clusters, save features from each cluster to <data>.
   */
   void loadNegData(
-    const char* rosbag_file, 
-    const char* scan_topic, 
+    const char* rosbag_file,
+    const char* scan_topic,
     std::vector< std::vector<float> > &data
     )
   {
-    rosbag::Bag bag;
-    bag.open(rosbag_file, rosbag::bagmode::Read);
-    std::vector<std::string> topics;
-    topics.push_back(std::string(scan_topic));
-    rosbag::View view(bag, rosbag::TopicQuery(topics)); 
+    rosbag2_cpp::Reader reader;
+    rosbag2_storage::StorageOptions storage_options;
+    storage_options.uri = std::string(rosbag_file);
+    reader.open(storage_options);
+
+    rclcpp::Serialization<sensor_msgs::msg::LaserScan> scan_serializer;
 
     int message_num = 0;
     int initial_neg_data_size = (int)data.size();
-    BOOST_FOREACH(rosbag::MessageInstance const m, view)
-    {
-      sensor_msgs::LaserScan::ConstPtr scan = m.instantiate<sensor_msgs::LaserScan>();
-      if (scan != NULL)
-      {
-        laser_processor::ScanProcessor processor(*scan);
-        processor.splitConnected(cluster_dist_euclid_);
-        processor.removeLessThan(min_points_per_cluster_);
- 
-        for (std::list<laser_processor::SampleSet*>::iterator i = processor.getClusters().begin();
-             i != processor.getClusters().end();
-             i++)
-        {
-          if (rand() % undersample_negative_factor_ == 0) // one way of undersampling the negative class
-            data.push_back(cf_.calcClusterFeatures(*i, *scan));                 
-        }
-        message_num++;
-      } 
-    }
-    bag.close();
 
-    printf("\t Got %i scan messages, %i samples, from %s  \n",message_num, (int)data.size() - initial_neg_data_size, rosbag_file);
-  } 
+    while (reader.has_next()) {
+      auto bag_message = reader.read_next();
+
+      if (bag_message->topic_name != std::string(scan_topic)) {
+        continue;
+      }
+
+      rclcpp::SerializedMessage sm(*bag_message->serialized_data);
+      sensor_msgs::msg::LaserScan scan;
+      scan_serializer.deserialize_message(&sm, &scan);
+
+      laser_processor::ScanProcessor processor(scan);
+      processor.splitConnected(cluster_dist_euclid_);
+      processor.removeLessThan(min_points_per_cluster_);
+
+      for (auto i = processor.getClusters().begin();
+           i != processor.getClusters().end(); ++i)
+      {
+        if (rand() % undersample_negative_factor_ == 0) {
+          data.push_back(cf_.calcClusterFeatures(*i, scan));
+        }
+      }
+      message_num++;
+    }
+
+    printf("\t Got %i scan messages, %i samples, from %s  \n",
+      message_num, (int)data.size() - initial_neg_data_size, rosbag_file);
+  }
 };
 
 
 int main(int argc, char **argv)
 {
-  // Declare a ROS node so we can get ROS parameters from the server
-  ros::init(argc, argv,"train_leg_detector");
-  ros::NodeHandle nh;
+  rclcpp::init(argc, argv);
+  auto node = rclcpp::Node::make_shared("train_leg_detector");
 
-  TrainLegDetector tld(nh);
+  TrainLegDetector tld(node);
   tld.loadData(argc, argv);
 
-  // Training 
   printf("Training classifier...");
   tld.train();
   printf("done! \n\n");
 
-  // Testing
   printf("Testing classifier...\n");
   printf(" training set: \n");
-  tld.test(true);    // Test on training set
+  tld.test(true);
   printf(" test set: \n");
-  tld.test(false);    // Test on test set
+  tld.test(false);
 
-  // Save .yaml file
   tld.save();
 
   printf("Finished successfully!\n");
+  rclcpp::shutdown();
   return 0;
 }

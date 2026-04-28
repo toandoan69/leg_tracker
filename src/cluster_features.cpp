@@ -38,7 +38,7 @@
 #include <opencv2/core.hpp>
 
 
-std::vector<float> ClusterFeatures::calcClusterFeatures(const laser_processor::SampleSet* cluster, const sensor_msgs::LaserScan& scan)
+std::vector<float> ClusterFeatures::calcClusterFeatures(const laser_processor::SampleSet* cluster, const sensor_msgs::msg::LaserScan& scan)
 {
   // Number of points
   int num_points = cluster->size();
