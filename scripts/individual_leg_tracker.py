@@ -532,12 +532,12 @@ class KalmanMultiTracker(Node):
 
         msg = TargetPose()
 
-        # If no target yet, pick the closest person
-        if self.follow_target_id is None:
+        if self.follow_target_id is None or self.follow_target_id not in current_people:
             if current_people:
-                closest_id = min(current_people,
-                                 key=lambda pid: current_people[pid][0] ** 2 + current_people[pid][1] ** 2)
-                self.follow_target_id = closest_id
+                self.follow_target_id = min(current_people,
+                    key=lambda pid: current_people[pid][0] ** 2 + current_people[pid][1] ** 2)
+            else:
+                self.follow_target_id = None
 
         # Publish
         if self.follow_target_id is not None and self.follow_target_id in current_people:
@@ -552,17 +552,7 @@ class KalmanMultiTracker(Node):
             pose_s.pose.position.z = 0.0
             pose_s.pose.orientation.w = 1.0
             msg.pose = pose_s
-        elif self.follow_target_id is not None:
-            # Target person lost
-            msg.lost = True
-            msg.id = self.follow_target_id
-            pose_s = PoseStamped()
-            pose_s.header.stamp = now
-            pose_s.header.frame_id = self.publish_people_frame
-            pose_s.pose.orientation.w = 1.0
-            msg.pose = pose_s
         else:
-            # No target at all
             msg.lost = True
             msg.id = 0
             pose_s = PoseStamped()
