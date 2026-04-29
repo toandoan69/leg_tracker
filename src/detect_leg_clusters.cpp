@@ -87,6 +87,8 @@ public:
     this->declare_parameter<bool>("use_scan_header_stamp_for_tfs", false);
     this->declare_parameter<int>("max_detected_clusters", -1);
     this->declare_parameter<double>("desired_angle_increment", 0.0);
+    this->declare_parameter<double>("scan_angle_min", -M_PI / 6.0);  // -30 degrees
+    this->declare_parameter<double>("scan_angle_max",  M_PI / 6.0);  //  30 degrees
 
     // Get parameters
     std::string forest_file = this->get_parameter("forest_file").as_string();
@@ -100,6 +102,8 @@ public:
     use_scan_header_stamp_for_tfs_ = this->get_parameter("use_scan_header_stamp_for_tfs").as_bool();
     max_detected_clusters_   = this->get_parameter("max_detected_clusters").as_int();
     desired_angle_increment_ = this->get_parameter("desired_angle_increment").as_double();
+    scan_angle_min_          = this->get_parameter("scan_angle_min").as_double();
+    scan_angle_max_          = this->get_parameter("scan_angle_max").as_double();
 
     RCLCPP_INFO(this->get_logger(), "forest_file: %s", forest_file.c_str());
     RCLCPP_INFO(this->get_logger(), "scan_topic: %s", scan_topic.c_str());
@@ -112,6 +116,8 @@ public:
     RCLCPP_INFO(this->get_logger(), "use_scan_header_stamp_for_tfs: %d", use_scan_header_stamp_for_tfs_);
     RCLCPP_INFO(this->get_logger(), "max_detected_clusters: %d", max_detected_clusters_);
     RCLCPP_INFO(this->get_logger(), "desired_angle_increment: %.4f rad (%.2f deg)", desired_angle_increment_, desired_angle_increment_ * 180.0 / M_PI);
+    RCLCPP_INFO(this->get_logger(), "scan_angle_min: %.4f rad (%.2f deg)", scan_angle_min_, scan_angle_min_ * 180.0 / M_PI);
+    RCLCPP_INFO(this->get_logger(), "scan_angle_max: %.4f rad (%.2f deg)", scan_angle_max_, scan_angle_max_ * 180.0 / M_PI);
 
     if (forest_file.empty()) {
       RCLCPP_ERROR(this->get_logger(), "ERROR! Could not get random forest filename");
@@ -159,6 +165,8 @@ private:
   int max_detected_clusters_;
   int num_prev_markers_published_;
   double desired_angle_increment_;
+  double scan_angle_min_;
+  double scan_angle_max_;
 
 
   /**
@@ -181,7 +189,8 @@ private:
   */
   void laserCallback(const sensor_msgs::msg::LaserScan::SharedPtr scan)
   {
-    laser_processor::ScanProcessor processor(*scan, desired_angle_increment_);
+    laser_processor::ScanProcessor processor(*scan, desired_angle_increment_,
+                                             scan_angle_min_, scan_angle_max_);
     processor.splitConnected(cluster_dist_euclid_);
     processor.removeLessThan(min_points_per_cluster_);
 

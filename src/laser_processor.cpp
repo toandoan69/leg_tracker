@@ -81,7 +81,10 @@ tf2::Vector3 SampleSet::getPosition()
 }
 
 
-ScanProcessor::ScanProcessor(const sensor_msgs::msg::LaserScan& scan, double desired_angle_increment)
+ScanProcessor::ScanProcessor(const sensor_msgs::msg::LaserScan& scan,
+                             double desired_angle_increment,
+                             double scan_angle_min,
+                             double scan_angle_max)
 {
   scan_ = scan;
 
@@ -97,15 +100,27 @@ ScanProcessor::ScanProcessor(const sensor_msgs::msg::LaserScan& scan, double des
     scan_.angle_increment = scan.angle_increment * step;
   }
 
+  int n = static_cast<int>(scan.ranges.size());
+  int index_min = static_cast<int>(
+      std::ceil((scan_angle_min - scan.angle_min) / scan.angle_increment));
+  int index_max = static_cast<int>(
+      std::floor((scan_angle_max - scan.angle_min) / scan.angle_increment));
+  index_min = std::max(0, std::min(index_min, n - 1));
+  index_max = std::max(0, std::min(index_max, n - 1));
+
+  index_min = static_cast<int>(std::ceil(static_cast<double>(index_min) / step)) * step;
+
+  // scan_.angle_min = scan.angle_min + index_min * scan.angle_increment;
+
   SampleSet* cluster = new SampleSet;
 
-  for (int i = 0; i < (int)scan.ranges.size(); i += step)
+  for (int i = index_min; i <= index_max; i += step)
   {
     Sample* s = Sample::Extract(i, scan);
-
     if (s != NULL)
     {
-      s->index = i / step;
+      s->orig_index = i;
+      s->index = (i - index_min) / step;
       cluster->insert(s);
     }
   }

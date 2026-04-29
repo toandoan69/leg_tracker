@@ -133,7 +133,10 @@ public:
   * @brief Constructor
   * @param scan Scan to be processed
   */
-  ScanProcessor(const sensor_msgs::msg::LaserScan& scan, double desired_angle_increment = 0.0);
+  ScanProcessor(const sensor_msgs::msg::LaserScan& scan,
+                double desired_angle_increment = 0.0,
+                double scan_angle_min = -M_PI,
+                double scan_angle_max = M_PI);
 
   /**
   * @brief Destructor

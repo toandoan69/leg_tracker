@@ -17,6 +17,8 @@ def generate_launch_description():
         'max_detect_distance': 5.0,
         'max_leg_pairing_dist': 0.6,
         'dist_travelled_together_to_initiate_leg_pair': 0.2,
+        'scan_angle_min': -0.5236,
+        'scan_angle_max':  0.5236,
     }
 
     return LaunchDescription([
