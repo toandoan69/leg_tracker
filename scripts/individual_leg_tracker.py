@@ -5,7 +5,7 @@ from rclpy.node import Node
 from rclpy.time import Time as RclpyTime
 from rclpy.duration import Duration
 
-from leg_tracker.msg import Person, PersonArray, Leg, LegArray, TargetPose
+from leg_tracker.msg import Person, PersonArray, Leg, LegArray
 from visualization_msgs.msg import Marker
 from geometry_msgs.msg import PoseStamped
 from pykalman import KalmanFilter
@@ -19,6 +19,8 @@ from geometry_msgs.msg import PointStamped
 import tf2_ros
 import tf2_geometry_msgs  # noqa: F401
 import copy
+
+from tvc_msgs.msg import TargetPose
 
 
 class DetectedCluster:

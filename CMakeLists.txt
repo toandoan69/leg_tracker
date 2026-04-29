@@ -32,7 +32,6 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/PersonArray.msg"
   "msg/Leg.msg"
   "msg/LegArray.msg"
-  "msg/TargetPose.msg"
   DEPENDENCIES std_msgs geometry_msgs
 )
 
